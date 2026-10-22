@@ -4,10 +4,9 @@ namespace XcVm\Module\Watchfolder;
 
 use XcVm\Core\Config\SettingsManager;
 use XcVm\Core\Database\QueryHelper;
-use XcVm\Core\Http\ApiClient;
+use XcVm\Core\Process\ProcessManager;
 use XcVm\Core\Process\ProcessRunner;
 use XcVm\Core\Util\AdminHelpers;
-use XcVm\Domain\Server\ServerRepository;
 
 /**
  * WatchService — watch service
@@ -174,10 +173,12 @@ class WatchService {
 
 	public static function forceWatch($rServerID, $rWatchID) {
 		// A folder this server scans (its own, or on MAIN a cluster node's) runs here.
+		// No other server is left to ask: the `/api` watch_force went with PR #392,
+		// and MAIN scans every node of mode 1 and up (WatchCron::scannedServers()).
 		if (in_array(intval($rServerID), WatchCron::scannedServers(), true)) {
 			return ProcessRunner::start(array(PHP_BIN, MAIN_HOME . 'console.php', 'cron:watch', (string) intval($rWatchID)));
 		}
-		return ApiClient::systemRequest($rServerID, array('action' => 'watch_force', 'id' => $rWatchID));
+		return false;
 	}
 
 	public static function enableWatch() {
@@ -188,15 +189,24 @@ class WatchService {
 		return self::db()->query("UPDATE `watch_folders` SET `active` = 0 WHERE `type` <> 'plex';");
 	}
 
+	/**
+	 * Stop the scan and its import workers. They run here for every folder
+	 * this server scans, the cluster nodes' included (WatchCron::scannedServers()),
+	 * as the php-fpm user, so this server stops them itself: the `/api`
+	 * kill_watch each server was once asked through went with PR #392.
+	 */
 	public static function killWatch() {
-		$db = self::db();
-		$db->query("SELECT DISTINCT(`server_id`) AS `server_id` FROM `watch_folders` WHERE `type` <> 'plex';");
-		// The folders this server scans for other servers import here: it is stopped too.
-		$rServers = array_unique(array_merge(array(intval(SERVER_ID)), array_map('intval', array_column($db->get_rows(), 'server_id'))));
-		foreach ($rServers as $rServerID) {
-			if (!empty(ServerRepository::getAll()[$rServerID]['server_online'])) {
-				ApiClient::systemRequest($rServerID, array('action' => 'kill_watch'));
+		$rPidFile = CACHE_TMP_PATH . 'watch_pid';
+		$rPID = file_exists($rPidFile) ? intval(file_get_contents($rPidFile)) : 0;
+		if ($rPID && ProcessManager::isRunning($rPID, 'php')) {
+			ProcessManager::kill($rPID);
+		}
+		foreach (glob(WATCH_TMP_PATH . '*.wpid') ?: array() as $rWorkerFile) {
+			$rWorker = intval(basename($rWorkerFile, '.wpid'));
+			if ($rWorker && ProcessManager::isRunning($rWorker, 'php')) {
+				ProcessManager::kill($rWorker);
 			}
+			@unlink($rWorkerFile);
 		}
 		return true;
 	}
