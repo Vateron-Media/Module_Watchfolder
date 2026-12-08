@@ -9,6 +9,7 @@ use XcVm\Core\Events\EventDispatcher;
 use XcVm\Core\Events\Vod\VodImportResultEvent;
 use XcVm\Domain\Cluster\NodeRegistry;
 use XcVm\Domain\Vod\VodItemImporter;
+use XcVm\Domain\Vod\VodImportLog;
 use XcVm\Infrastructure\Database\DatabaseFactory;
 use XcVm\Infrastructure\Tmdb\TmdbApiService;
 use XcVm\Module\Watchfolder\WatchCron;
@@ -102,6 +103,8 @@ final class WatchRemoteScanTest extends TestCase {
         $rDb->exec('CREATE TABLE streams_episodes (season_num INTEGER, series_id INTEGER, stream_id INTEGER, episode_num INTEGER);');
         $rDb->exec('CREATE TABLE streams_series (id INTEGER PRIMARY KEY AUTO_INCREMENT, tmdb_id INTEGER, title TEXT, seasons TEXT);');
         $rDb->exec("INSERT INTO streams_series (id, tmdb_id, title, seasons) VALUES (5, 1399, 'Les Psys', '[]');");
+        $rDb->exec(InstallSchema::table('vod_import_logs'));
+        VodImportLog::setDb($rDb);
         $rDb->exec(InstallSchema::table('watch_categories')); // core's genre map, read when a payload does not pin it
         DatabaseFactory::set($rDb);
         VodItemImporter::setDb($rDb);
@@ -131,6 +134,8 @@ final class WatchRemoteScanTest extends TestCase {
 
             $this->assertCount(1, $rResults, $rOutput);
             $this->assertSame(VodImportResultEvent::STATUS_IMPORTED, $rResults[0]->status, $rOutput);
+            $rDb->query('SELECT `server_id`, `filename`, `status`, `stream_id` FROM `vod_import_logs`;');
+            $this->assertSame(array(2, $rFile, VodImportResultEvent::STATUS_IMPORTED, $rResults[0]->streamId), array_values($rDb->get_row()), 'core records the watched episode without a module log listener');
             $rDb->query('SELECT `stream_display_name`, `series_no`, `stream_source`, `direct_source`, `direct_proxy` FROM `streams` WHERE `id` = ?;', $rResults[0]->streamId);
             $rRow = $rDb->get_row();
             $this->assertSame('Les Psys - S01E02 - Épisode 2', $rRow['stream_display_name']);

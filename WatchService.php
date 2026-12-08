@@ -268,80 +268,33 @@ class WatchService {
 		self::db()->query('UPDATE `watch_folders` SET `transcode_profile_id` = 0 WHERE `transcode_profile_id` = ?;', (int) $rProfileID);
 	}
 
-	/**
-	 * Drop watch scan logs for deleted streams (core clears its own
-	 * watch_refresh queue).
-	 *
-	 * Reacts to StreamsDeletedEvent so core stream deletion no longer needs to
-	 * touch the watch_logs table directly.
-	 *
-	 * @param int[] $rStreamIDs Deleted stream ids.
-	 * @return void
-	 */
-	public static function handleStreamsDeleted(array $rStreamIDs) {
-		if (empty($rStreamIDs)) {
+	/** Copy old outcomes once per file; keep the source table for rollback. */
+	public static function migrateImportLogs(): void {
+		$db = self::db();
+		if (!$db->query("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'watch_logs';")) {
+			throw new \RuntimeException('watchfolder: cannot check the legacy import log');
+		}
+		if ($db->num_rows() === 0) {
 			return;
 		}
-		$rIn = implode(',', array_map('intval', $rStreamIDs));
-		$db = self::db();
-		$db->query('DELETE FROM `watch_logs` WHERE `stream_id` IN (' . $rIn . ');');
-	}
-
-	/**
-	 * Mark a watch-folder log row as imported and link the created stream.
-	 *
-	 * Reacts to core's VodImportedEvent (dispatched by MovieService) so core no
-	 * longer touches this module's watch_logs table directly. A no-op when the
-	 * imported file was not one this watcher logged.
-	 *
-	 * @param int    $rStreamID  Created VOD stream id.
-	 * @param string $rPath      Source file path (server prefix already stripped).
-	 * @param int    $rType      VOD type (1 = movie).
-	 * @return void
-	 */
-	public static function markImported($rStreamID, $rPath, $rType = 1) {
-		if ((string) $rPath === '') {
-			return;
-		}
-		$db = self::db();
-		// logImportResult() stores filenames HTML-escaped.
-		$db->query('UPDATE `watch_logs` SET `status` = 1, `stream_id` = ? WHERE `filename` = ? AND `type` = ?;', (int) $rStreamID, htmlspecialchars((string) $rPath, ENT_QUOTES, 'UTF-8'), (int) $rType);
-	}
-
-	/**
-	 * Record a file's import outcome, replacing any earlier row for that file.
-	 *
-	 * @param int    $rType     1 = movie, 2 = series.
-	 * @param int    $rServerID The server that ran the import.
-	 * @param string $rFilename Raw path or URL (stored HTML-escaped). A file imported for
-	 *                          another server comes as "s:<server>:<path>": it is logged
-	 *                          against that server, by its path, as its own scan logs it
-	 *                          (what the log's server column, Manual Match and
-	 *                          markImported() read).
-	 * @param int    $rStatus   VodImportResultEvent::STATUS_*
-	 * @param int    $rStreamID
-	 * @param string $rTitle    An M3U import's entry name (raw); '' for a folder scan.
-	 * @return void
-	 */
-	public static function logImportResult($rType, $rServerID, $rFilename, $rStatus, $rStreamID = 0, $rTitle = '') {
-		$db = self::db();
-		if (preg_match('/^s:(\d+):(.+)$/s', (string) $rFilename, $rOwn)) {
-			$rServerID = (int) $rOwn[1];
-			$rFilename = $rOwn[2];
-		}
-		$rFilename = htmlspecialchars((string) $rFilename, ENT_QUOTES, 'UTF-8');
-		$db->query('DELETE FROM `watch_logs` WHERE `filename` = ? AND `type` = ? AND `server_id` = ?;', $rFilename, (int) $rType, (int) $rServerID);
-		$db->query('INSERT INTO `watch_logs`(`type`, `server_id`, `filename`, `title`, `status`, `stream_id`) VALUES(?, ?, ?, ?, ?, ?);', (int) $rType, (int) $rServerID, $rFilename, (string) $rTitle === '' ? null : (string) $rTitle, (int) $rStatus, (int) $rStreamID);
-	}
-
-	/**
-	 * Truncate all folder-watch logs. Backs the module's "Clear Watch Logs"
-	 * Quick Tool (QuickToolsProviderInterface), moved out of core post.php.
-	 *
-	 * @return void
-	 */
-	public static function clearAllLogs() {
-		self::db()->query('TRUNCATE `watch_logs`;');
+		$rBefore = PHP_INT_MAX;
+		do {
+			if (!$db->query('SELECT * FROM `watch_logs` WHERE `id` < ? ORDER BY `id` DESC LIMIT 500;', $rBefore)) {
+				throw new \RuntimeException('watchfolder: cannot read the legacy import log');
+			}
+			$rRows = $db->get_rows();
+			foreach ($rRows as $rRow) {
+				$rFilename = htmlspecialchars_decode((string) $rRow['filename'], ENT_QUOTES);
+				if (!$db->query(
+					'INSERT INTO `vod_import_logs` (`type`, `server_id`, `filename`, `title`, `status`, `stream_id`, `dateadded`) SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM `vod_import_logs` WHERE `type` = ? AND `server_id` = ? AND `filename` = ?);',
+					(int) $rRow['type'], (int) $rRow['server_id'], $rFilename, $rRow['title'] ?? null, (int) $rRow['status'], (int) $rRow['stream_id'], $rRow['dateadded'],
+					(int) $rRow['type'], (int) $rRow['server_id'], $rFilename,
+				)) {
+					throw new \RuntimeException('watchfolder: cannot copy legacy import log row ' . $rRow['id']);
+				}
+				$rBefore = (int) $rRow['id'];
+			}
+		} while (count($rRows) === 500);
 	}
 
 	/**

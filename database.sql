@@ -1,7 +1,7 @@
 -- watch module — master schema (current version)
 -- Full CREATE + seed for a fresh install. Must always reflect the LATEST schema
 -- (every migrations/<semver>.sql delta folded in), mirroring core's
--- bin/install/database.sql. Owns: watch_folders, watch_logs. watch_refresh, the
+-- bin/install/database.sql. Owns: watch_folders. watch_refresh, the
 -- TMDb refresh queue, is core's (core migration 085): created here too, only for
 -- a core from before it, and never dropped by this module.
 -- plex depends on watch and reuses watch_folders. The genre mapping
@@ -46,18 +46,6 @@ CREATE TABLE IF NOT EXISTS `watch_folders` (
   `target_container` varchar(64) COLLATE utf8_unicode_ci DEFAULT NULL,
   `server_add` varchar(512) COLLATE utf8_unicode_ci DEFAULT NULL,
   `direct_proxy` tinyint(1) DEFAULT '0',
-  PRIMARY KEY (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS `watch_logs` (
-  `id` int(11) NOT NULL AUTO_INCREMENT,
-  `type` int(1) DEFAULT '0',
-  `server_id` int(8) DEFAULT '0',
-  `filename` varchar(4096) COLLATE utf8_unicode_ci DEFAULT NULL,
-  `title` varchar(1024) COLLATE utf8_unicode_ci DEFAULT NULL,
-  `status` int(1) DEFAULT '0',
-  `stream_id` int(8) DEFAULT '0',
-  `dateadded` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci;
 

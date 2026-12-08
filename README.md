@@ -9,7 +9,7 @@ The `watchfolder` module scans configured folders (local paths or remote locatio
 ## Key features
 
 - Periodic scanning via CLI cron command `cron:watch`.
-- Per-file processing (TMDb match and insert) performed by core's `vod_import_item` command; the module logs each outcome to `watch_logs` (requires core >= 2.6.1).
+- Per-file processing (TMDb match and insert) performed by core's `vod_import_item` command; core records each outcome in VOD Import Logs (`vod_import_logs`, requires core >= 2.7.4).
 - TMDb matching and metadata import (posters, backdrop, cast, genres, runtime, trailers).
 - Support for local directories and `rclone` remote folders.
 - Automatic addition to bouquets and categories based on genres (core's genre mapping, Settings → VOD Import).
@@ -44,7 +44,9 @@ A load balancer in XC_VM's cluster API (mode 1 or 2) cannot scan its own folders
 
 ## Logs
 
-- Processing results and errors are recorded in the `watch_logs` table.
+- Processing results and errors are recorded by core in `vod_import_logs` and shown on **VOD Import Logs**. The old `watch_output` URL redirects there. Access requires `import_movies` or `import_episodes`.
+- Updating to 1.2.0 copies old `watch_logs` rows into the core log, decoding stored filenames and keeping existing core results. The old table remains as an archive until module uninstall; fresh installs do not create it.
+- Archived rows have no original import payload, so retry remains unavailable for them. New failed imports use core's title correction and retry action.
 
 ## Notes
 
