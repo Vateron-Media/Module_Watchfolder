@@ -5,7 +5,7 @@ namespace XcVm\Module\Watchfolder;
 use XcVm\Core\Http\RequestManager;
 use XcVm\Core\Http\Response;
 use XcVm\Core\Reference\LocaleReference;
-use XcVm\Domain\Vod\VodImportOptions;
+use XcVm\Domain\Vod\Import\VodImportOptions;
 use XcVm\Core\Localization\Translator;
 use XcVm\Core\Util\AdminHelpers;
 use XcVm\Core\Util\LayoutRenderer;

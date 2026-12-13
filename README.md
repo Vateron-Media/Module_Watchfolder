@@ -53,7 +53,7 @@ A load balancer in XC_VM's cluster API (mode 1 or 2) cannot scan its own folders
 - The module integrates with other services: `StreamProcess`, `ImageUtils`, and `TMDB` client libraries.
 - Be cautious when enabling `auto_upgrade` and `auto_encode`; they may modify existing streams or enqueue heavy encoding jobs.
 
-For details, inspect the module source files in this folder: `WatchCron.php`, `WatchCronJob.php`, `WatchService.php`, and `WatchController.php`; per-file import lives in core (`Domain/Vod/VodItemImporter.php`).
+For details, inspect the module source files in this folder: `WatchCron.php`, `WatchCronJob.php`, `WatchService.php`, and `WatchController.php`; per-file import lives in core (`Domain/Vod/Import/VodItemImporter.php`).
 
 ## Shared VOD services (1.4.0)
 

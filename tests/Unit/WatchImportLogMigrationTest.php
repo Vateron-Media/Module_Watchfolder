@@ -2,7 +2,7 @@
 
 use PHPUnit\Framework\TestCase;
 use XcVm\Core\Container\ServiceContainer;
-use XcVm\Domain\Vod\VodImportLog;
+use XcVm\Domain\Vod\Import\VodImportLog;
 use XcVm\Core\Events\Vod\VodImportResultEvent;
 use XcVm\Module\Watchfolder\WatchService;
 use XcVm\Module\Watchfolder\WatchfolderModule;

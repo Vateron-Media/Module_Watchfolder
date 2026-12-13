@@ -6,8 +6,8 @@ use XcVm\Core\Config\SettingsManager;
 use XcVm\Core\Database\QueryHelper;
 use XcVm\Core\Process\ProcessManager;
 use XcVm\Core\Process\ProcessRunner;
-use XcVm\Domain\Vod\SubtitleFile;
-use XcVm\Domain\Vod\VodImportOptions;
+use XcVm\Domain\Vod\Subtitles\SubtitleFile;
+use XcVm\Domain\Vod\Import\VodImportOptions;
 use XcVm\Core\Util\AdminHelpers;
 
 /**

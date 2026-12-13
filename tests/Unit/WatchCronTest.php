@@ -40,7 +40,7 @@ final class WatchCronTest extends TestCase {
         $this->db->exec('CREATE TABLE watch_refresh (id INT PRIMARY KEY AUTO_INCREMENT, stream_id INT);');
         WatchCron::setDb($this->db);
         \XcVm\Domain\Stream\StreamRepository::setDb($this->db);
-        \XcVm\Domain\Vod\MovieService::setDb($this->db);
+        \XcVm\Domain\Vod\Catalog\MovieService::setDb($this->db);
 
         // Isolated per-test staging dir for .bouquet fixtures — checkBouquets()
         // itself always globs the real WATCH_TMP_PATH constant, so tests copy

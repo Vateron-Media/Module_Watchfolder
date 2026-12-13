@@ -3,9 +3,11 @@
 use PHPUnit\Framework\TestCase;
 use XcVm\Core\Cluster\NodeRpc;
 use XcVm\Module\Watchfolder\{WatchService, WatchCron, RelinkCommand};
-use XcVm\Domain\Vod\{SubtitleDownloader, MetadataResolver, FileRelinker};
+use XcVm\Domain\Vod\Files\FileRelinker;
+use XcVm\Domain\Vod\Metadata\MetadataResolver;
+use XcVm\Domain\Vod\Subtitles\SubtitleDownloader;
 use XcVm\Tests\Support\InstallSchema;
-use XcVm\Domain\Vod\VodImportLog;
+use XcVm\Domain\Vod\Import\VodImportLog;
 
 final class WatchExtensionsTest extends TestCase {
     public function testLanguageAndOverridesAndSidecars(): void {

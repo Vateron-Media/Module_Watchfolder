@@ -8,8 +8,8 @@ use XcVm\Core\Config\SettingsManager;
 use XcVm\Core\Events\EventDispatcher;
 use XcVm\Core\Events\Vod\VodImportResultEvent;
 use XcVm\Domain\Cluster\NodeRegistry;
-use XcVm\Domain\Vod\VodItemImporter;
-use XcVm\Domain\Vod\VodImportLog;
+use XcVm\Domain\Vod\Import\VodItemImporter;
+use XcVm\Domain\Vod\Import\VodImportLog;
 use XcVm\Infrastructure\Database\DatabaseFactory;
 use XcVm\Infrastructure\Tmdb\TmdbApiService;
 use XcVm\Module\Watchfolder\WatchCron;
@@ -196,7 +196,7 @@ final class WatchRemoteScanTest extends TestCase {
         $requests = [];
         SettingsManager::set(['vod_subdl_api_key' => 'fixture-key', 'vod_subtitle_languages' => '["ru"]',
             'vod_subtitle_providers' => '["subdl"]'] + SettingsManager::getAll());
-        \XcVm\Domain\Vod\VodProviderHttp::useHttpTransport(function ($method, $url) use (&$requests) {
+        \XcVm\Domain\Vod\Http\VodProviderHttp::useHttpTransport(function ($method, $url) use (&$requests) {
             $requests[] = $url;
             return ['status' => 200, 'body' => str_contains($url, 'api.subdl.com')
                 ? '{"status":true,"subtitles":[{"url":"/show.zip"}]}'
@@ -231,7 +231,7 @@ final class WatchRemoteScanTest extends TestCase {
             $rDb->query('SELECT `server_id` FROM `streams_servers` WHERE `stream_id` = ?;', $rResults[0]->streamId);
             $this->assertSame('1', (string) $rDb->get_col(), 'and runs there');
         } finally {
-            \XcVm\Domain\Vod\VodProviderHttp::useHttpTransport(null);
+            \XcVm\Domain\Vod\Http\VodProviderHttp::useHttpTransport(null);
             EventDispatcher::unlisten(VodImportResultEvent::class);
             SettingsManager::set($rSettings);
             DatabaseFactory::reset();

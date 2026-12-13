@@ -3,9 +3,9 @@
 namespace XcVm\Module\Watchfolder;
 
 use XcVm\Cli\CommandInterface;
-use XcVm\Domain\Vod\FileRelinker;
-use XcVm\Domain\Vod\SubtitleDownloader;
-use XcVm\Domain\Vod\VodImportLog;
+use XcVm\Domain\Vod\Files\FileRelinker;
+use XcVm\Domain\Vod\Subtitles\SubtitleDownloader;
+use XcVm\Domain\Vod\Import\VodImportLog;
 use XcVm\Core\Events\Vod\VodImportResultEvent;
 
 /**

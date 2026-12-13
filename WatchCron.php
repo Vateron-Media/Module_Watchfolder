@@ -2,15 +2,15 @@
 
 namespace XcVm\Module\Watchfolder;
 
-use XcVm\Domain\Vod\SubtitleDownloader;
-use XcVm\Domain\Vod\VodImportOptions;
+use XcVm\Domain\Vod\Subtitles\SubtitleDownloader;
+use XcVm\Domain\Vod\Import\VodImportOptions;
 use XcVm\Core\Cluster\NodeFlows;
 use XcVm\Core\Cluster\NodeRole;
 use XcVm\Core\Config\SettingsManager;
 use XcVm\Core\Http\ApiClient;
 use XcVm\Core\Process\Multithread;
 use XcVm\Domain\Cluster\NodeRegistry;
-use XcVm\Domain\Vod\VodItemImporter;
+use XcVm\Domain\Vod\Import\VodItemImporter;
 use XcVm\Domain\Stream\StreamRepository;
 
 /**
