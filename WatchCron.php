@@ -2,6 +2,8 @@
 
 namespace XcVm\Module\Watchfolder;
 
+use XcVm\Domain\Vod\SubtitleDownloader;
+use XcVm\Domain\Vod\VodImportOptions;
 use XcVm\Core\Cluster\NodeFlows;
 use XcVm\Core\Cluster\NodeRole;
 use XcVm\Core\Config\SettingsManager;
@@ -35,10 +37,7 @@ class WatchCron {
     use \XcVm\Infrastructure\Database\DatabaseAware;
 
     /** Extensions scanned by default when a folder has none configured. */
-    private const DEFAULT_WATCH_EXTENSIONS = array('mp4', 'mkv', 'avi', 'mpg', 'flv', '3gp', 'm4v', 'flv', 'wmv', 'mov', 'ts');
-
-    /** Subtitle extensions auto_subtitles looks for next to a media file. */
-    private const SUBTITLE_EXTENSIONS = array('srt', 'sub', 'sbv');
+    public const DEFAULT_WATCH_EXTENSIONS = array('mp4', 'mkv', 'avi', 'mpg', 'flv', '3gp', 'm4v', 'wmv', 'mov', 'ts');
 
     /** A file counts as "done writing" and ready to process N seconds after its last change. */
     private const FILE_STABLE_SECONDS = 30;
@@ -68,9 +67,10 @@ class WatchCron {
     public static function checkBouquets() {
         $db = self::db();
         $rBouquetUpdates = array();
-        $rBouquetFiles = glob(WATCH_TMP_PATH . '*.bouquet');
+        $rBouquetFiles = (glob(WATCH_TMP_PATH . '*.bouquet') ?: array());
         foreach ($rBouquetFiles as $rBouquetFile) {
-            $rBouquet = json_decode(file_get_contents($rBouquetFile), true);
+            $rBouquet = json_decode((string) file_get_contents($rBouquetFile), true);
+            if (!is_array($rBouquet) || !isset($rBouquet['bouquet_id'], $rBouquet['type'], $rBouquet['id'])) continue;
             if (!isset($rBouquetUpdates[$rBouquet['bouquet_id']])) {
                 $rBouquetUpdates[$rBouquet['bouquet_id']] = array('movie' => array(), 'series' => array());
             }
@@ -186,7 +186,7 @@ class WatchCron {
         $db = self::db();
         $rSettings = SettingsManager::getAll();
         list($rScanOffset, $rThreadCount, $rMaxFilesPerRun) = self::scanSettings($rSettings);
-        if (count(glob(WATCH_TMP_PATH . '*.bouquet')) > 0) {
+        if (count((glob(WATCH_TMP_PATH . '*.bouquet') ?: array())) > 0) {
             self::checkBouquets();
         }
         $rServers = self::scannedServers();
@@ -256,6 +256,28 @@ class WatchCron {
         return array_flip($rStreamDatabase);
     }
 
+    /** New nodes return paginated modification times. Old nodes return paths only. */
+    public static function remoteFiles(int $rServerID, string $directory, array $rExtensions): ?array {
+        $rFiles = ApiClient::scanRecursive($rServerID, $directory, $rExtensions, true);
+        if (!is_array($rFiles) || isset($rFiles['result'])) {
+            return null;
+        }
+        if (array_is_list($rFiles)) {
+            if (array_filter($rFiles, static fn($path) => !is_string($path))) {
+                return null;
+            }
+            $rFiles = array_fill_keys($rFiles, null);
+        }
+        // A malformed listing must never drive delete_missing.
+        $prefix = rtrim($directory, '/') . '/';
+        foreach ($rFiles as $path => $time) {
+            if (!str_starts_with($path, $prefix) || preg_match('~(?:^|/)\.\.(?:/|$)|\x00~', $path) || ($time !== null && !is_numeric($time))) {
+                return null;
+            }
+        }
+        return $rFiles;
+    }
+
     /**
      * A load balancer's folder through its system API: its media files as
      * path => modification time (null each, from a node that predates the
@@ -265,17 +287,13 @@ class WatchCron {
      * @return array{files: array<string, int|null>, subtitles: list<string>}|null
      */
     private static function remoteListing($rServerID, array $rRow, array $rExtensions) {
-        $rFiles = ApiClient::scanRecursive($rServerID, $rRow['directory'], $rExtensions, true);
-        if (!is_array($rFiles) || ($rFiles['result'] ?? null) === false) {
+        $rFiles = self::remoteFiles($rServerID, $rRow['directory'], $rExtensions);
+        if ($rFiles === null) {
             return null;
         }
-        if (array_is_list($rFiles)) {
-            $rFiles = array_fill_keys(array_map('strval', $rFiles), null);
-        }
         $rSubtitles = array();
-        if (isset($rRow['auto_subtitles'])) {
-            $rFound = ApiClient::scanRecursive($rServerID, $rRow['directory'], self::SUBTITLE_EXTENSIONS);
-            $rSubtitles = is_array($rFound) && array_is_list($rFound) ? array_map('strval', $rFound) : array();
+        if (!empty($rRow['auto_subtitles']) || !empty($rRow['download_subtitles'])) {
+            $rSubtitles = array_keys(self::remoteFiles($rServerID, $rRow['directory'], SubtitleDownloader::SUBTITLE_EXTENSIONS) ?? []);
         }
         return array('files' => $rFiles, 'subtitles' => $rSubtitles);
     }
@@ -330,36 +348,56 @@ class WatchCron {
         return $rCommand . ' -regex ' . escapeshellarg('.*\.\(' . implode('\|', $rValid) . '\)');
     }
 
+    /**
+     * Resolve the effective TMDb/IMDb metadata language for a watch folder row.
+     */
+    public static function resolveFolderLanguage(array $rRow, array $rSettings = array()): string {
+        $rCategoryLanguages = json_decode((string) ($rRow['category_languages'] ?? '{}'), true);
+        if (is_array($rCategoryLanguages)) {
+            $rCatLang = VodImportOptions::normalizeLanguage((string) ($rCategoryLanguages[(string) intval($rRow['category_id'] ?? 0)] ?? ''));
+            if ($rCatLang !== '') {
+                return $rCatLang;
+            }
+        }
+        $rFolderLang = VodImportOptions::normalizeLanguage((string) ($rRow['language'] ?? ''));
+        if ($rFolderLang !== '') {
+            return $rFolderLang;
+        }
+        return VodImportOptions::normalizeLanguage((string) ($rSettings['tmdb_language'] ?? ''));
+    }
+
+    public static function videoExtensions(array $folder): array {
+        $extensions = json_decode((string) ($folder['allowed_extensions'] ?? ''), true);
+        return is_array($extensions) && $extensions ? $extensions : self::DEFAULT_WATCH_EXTENSIONS;
+    }
+
     /** Scan one folder of $rServerID and import its new files. */
     private static function scanFolder(array $rRow, $rServerID, array $rStreamDatabaseSet, array $rSettings, $rThreadCount, $rMaxFilesPerRun) {
         $db = self::db();
         // Another server's folder: MAIN lists it through the node and imports for it.
         $rRemote = $rServerID !== intval(SERVER_ID);
         $db->query('UPDATE `watch_folders` SET `last_run` = UNIX_TIMESTAMP() WHERE `id` = ?;', $rRow['id']);
-        $rExtensions = json_decode($rRow['allowed_extensions'], true);
-        if (!$rExtensions) {
-            $rExtensions = array();
-        }
-        if (count($rExtensions) == 0) {
-            $rExtensions = self::DEFAULT_WATCH_EXTENSIONS;
-        }
+        $rExtensions = self::videoExtensions($rRow);
         $rSubtitles = $rFiles = array();
         $rTimes = null;
-        if (0 < strlen($rRow['rclone_dir'])) {
+        if (!empty($rRow['rclone_dir'])) {
             $rCommand = 'rclone --config "' . CONFIG_PATH . 'rclone.conf" lsjson ' . escapeshellarg($rRow['rclone_dir']) . ' -R --fast-list --files-only';
-            exec($rCommand, $rRcloneFiles);
+            exec($rCommand, $rRcloneFiles, $status);
+            if ($status !== 0) return;
             $rData = implode(' ', $rRcloneFiles);
-            if (substr($rData, 0, 1) !== '[') {
-                $rData = '[' . explode('[', $rData, 2)[1];
-            }
+            $rPos = strpos($rData, '[');
+            if ($rPos === false) return;
+            $rData = substr($rData, $rPos);
             $rRcloneFiles = json_decode($rData, true);
+            if (!is_array($rRcloneFiles) || !array_is_list($rRcloneFiles)) return;
             foreach ($rRcloneFiles as $rFile) {
+                if (!is_array($rFile) || empty($rFile['Path']) || empty($rFile['Name'])) return;
                 $rFile['Path'] = rtrim($rRow['directory'], '/') . '/' . $rFile['Path'];
-                if (count($rExtensions) == 0 || in_array(strtolower(pathinfo($rFile['Name'])['extension']), $rExtensions)) {
+                if (in_array(strtolower(pathinfo($rFile['Name'], PATHINFO_EXTENSION)), $rExtensions, true)) {
                     $rFiles[] = $rFile['Path'];
                 }
-                if (isset($rRow['auto_subtitles'])) {
-                    if (in_array(strtolower(pathinfo($rFile['Path'])['extension']), self::SUBTITLE_EXTENSIONS)) {
+                if (!empty($rRow['auto_subtitles']) || !empty($rRow['download_subtitles'])) {
+                    if (in_array(strtolower(pathinfo($rFile['Path'], PATHINFO_EXTENSION)), SubtitleDownloader::SUBTITLE_EXTENSIONS)) {
                         $rSubtitles[] = $rFile['Path'];
                     }
                 }
@@ -377,10 +415,11 @@ class WatchCron {
         } else {
             // The folder is one escapeshellarg()'d argument and each extension letters and digits (findCommand()).
             // nosemgrep: php.lang.security.exec-use.exec-use
-            exec(self::findCommand((string) $rRow['directory'], $rExtensions), $rFiles);
-            if (isset($rRow['auto_subtitles'])) {
+            exec(self::findCommand((string) $rRow['directory'], $rExtensions), $rFiles, $status);
+            if ($status !== 0) return;
+            if (!empty($rRow['auto_subtitles']) || !empty($rRow['download_subtitles'])) {
                 // nosemgrep: php.lang.security.exec-use.exec-use
-                exec(self::findCommand((string) $rRow['directory'], self::SUBTITLE_EXTENSIONS), $rSubtitles);
+                exec(self::findCommand((string) $rRow['directory'], SubtitleDownloader::SUBTITLE_EXTENSIONS) . ' -type f', $rSubtitles);
             } else {
                 $rSubtitles = array();
             }
@@ -396,7 +435,14 @@ class WatchCron {
             $rCommands[] = '/usr/bin/timeout 60 ' . PHP_BIN . ' ' . MAIN_HOME . 'console.php vod_import_item ' . escapeshellarg(base64_encode(json_encode($rData, JSON_UNESCAPED_UNICODE)));
         }
         $db->close_mysql();
-        Multithread::pool($rCommands, $rThreadCount);
+        if (getenv('WATCH_DEBUG')) {
+            foreach ($rCommands as $rCommand) {
+                passthru($rCommand . ' 2>&1', $rCode);
+                echo 'Import exit code: ' . $rCode . PHP_EOL;
+            }
+        } else {
+            Multithread::pool($rCommands, $rThreadCount);
+        }
         $db->db_connect();
         if (!empty($rRow['delete_missing'])) {
             self::cleanupMissing($rRow, $rFiles, $rServerID);
@@ -419,7 +465,11 @@ class WatchCron {
     public static function importItems(array $rRow, $rServerID, array $rFiles, $rTimes, array $rSettled, array $rSubtitles, array $rStreamDatabaseSet, array $rSettings, $rMaxFilesPerRun, $rNow) {
         $rRemote = $rServerID !== intval(SERVER_ID);
         $rSubtitlesSet = array_flip($rSubtitles);
+        $rAttachSubtitles = !empty($rRow['auto_subtitles']) || !empty($rRow['download_subtitles']);
+        $rResolvedLanguage = self::resolveFolderLanguage($rRow, $rSettings);
+        $rMetadataSource = (string) ($rRow['metadata_source'] ?? ($rSettings['vod_metadata_source'] ?? 'tmdb_imdb'));
         $rThreadData = array();
+
         foreach ($rFiles as $rFile) {
             if ($rTimes !== null) {
                 $rStable = $rTimes[$rFile] !== null ? $rNow - $rTimes[$rFile] >= self::FILE_STABLE_SECONDS : isset($rSettled[$rFile]);
@@ -429,24 +479,53 @@ class WatchCron {
             if ($rStable) {
                 if (!isset($rStreamDatabaseSet[json_encode(array('s:' . $rServerID . ':' . $rFile), JSON_UNESCAPED_UNICODE)])) {
                     $rPathInfo = pathinfo($rFile);
-                    $rSubtitleData = array();
-                    if (isset($rRow['auto_subtitles'])) {
-                        foreach (self::SUBTITLE_EXTENSIONS as $rExt) {
-                            $rSubtitle = $rPathInfo['dirname'] . '/' . $rPathInfo['filename'] . '.' . $rExt;
-                            if (isset($rSubtitlesSet[$rSubtitle])) {
-                                $rSubtitleData = array('files' => array($rSubtitle), 'names' => array('Subtitles'), 'charset' => array('UTF-8'), 'location' => $rServerID);
-                                break;
-                            }
-                        }
-                    }
-                    $rData = array('type' => $rRow['type'], 'directory' => $rRow['directory'], 'file' => $rFile, 'subtitles' => $rSubtitleData, 'category_id' => $rRow['category_id'], 'bouquets' => $rRow['bouquets'], 'disable_tmdb' => $rRow['disable_tmdb'], 'ignore_no_match' => $rRow['ignore_no_match'], 'fb_bouquets' => $rRow['fb_bouquets'], 'fb_category_id' => $rRow['fb_category_id'], 'language' => $rRow['language'], 'read_native' => $rRow['read_native'], 'movie_symlink' => $rRow['movie_symlink'], 'remove_subtitles' => $rRow['remove_subtitles'], 'auto_encode' => $rRow['auto_encode'], 'auto_upgrade' => $rRow['auto_upgrade'], 'fallback_title' => $rRow['fallback_title'], 'ffprobe_input' => $rRow['ffprobe_input'], 'extract_metadata' => $rRow['extract_metadata'], 'transcode_profile_id' => $rRow['transcode_profile_id'], 'max_genres' => intval($rSettings['max_genres']), 'duplicate_tmdb' => $rRow['duplicate_tmdb'], 'target_container' => $rRow['target_container'], 'alternative_titles' => $rSettings['alternative_titles'], 'fallback_parser' => $rSettings['fallback_parser']);
+                    $rSubtitleData = $rAttachSubtitles ? SubtitleDownloader::matchSidecars($rFile, $rSubtitlesSet, intval($rServerID)) : array();
+
+                    $rData = array(
+                        'type'                 => $rRow['type'],
+                        'directory'            => $rRow['directory'],
+                        'file'                 => $rFile,
+                        'subtitles'            => $rSubtitleData,
+                        'category_id'          => $rRow['category_id'],
+                        'bouquets'             => $rRow['bouquets'],
+                        'disable_tmdb'         => $rRow['disable_tmdb'],
+                        'ignore_no_match'      => $rRow['ignore_no_match'],
+                        'fb_bouquets'          => $rRow['fb_bouquets'],
+                        'fb_category_id'       => $rRow['fb_category_id'],
+                        'language'             => $rResolvedLanguage,
+                        'metadata_source'      => $rMetadataSource,
+                        'attach_subtitles'     => (int) $rAttachSubtitles,
+                        'download_subtitles'   => (int) ($rRow['download_subtitles'] ?? 0),
+                        'subtitle_languages'   => $rRow['subtitle_languages'] ?? '[]',
+                        'subtitle_providers'   => $rRow['subtitle_providers'] ?? '[]',
+                        'read_native'          => $rRow['read_native'],
+                        'movie_symlink'        => $rRow['movie_symlink'],
+                        'remove_subtitles'     => $rRow['remove_subtitles'],
+                        'auto_encode'          => $rRow['auto_encode'],
+                        'auto_upgrade'         => $rRow['auto_upgrade'],
+                        'fallback_title'       => $rRow['fallback_title'],
+                        'ffprobe_input'        => $rRow['ffprobe_input'],
+                        'extract_metadata'     => $rRow['extract_metadata'],
+                        'transcode_profile_id' => $rRow['transcode_profile_id'],
+                        'max_genres'           => intval($rSettings['max_genres'] ?? 0),
+                        'duplicate_tmdb'       => $rRow['duplicate_tmdb'],
+                        'target_container'     => $rRow['target_container'],
+                        'alternative_titles'   => $rSettings['alternative_titles'] ?? 0,
+                        'fallback_parser'      => $rSettings['fallback_parser'] ?? 0,
+                    );
+
                     if ($rRemote) {
-                        // Imported here for that server, as Movies → Import does: the stream
-                        // points at its file and runs there. ffprobe would run here, where the
-                        // file is not, so the match is on the file name: `title`, the only
-                        // name an import is matched on. A file on a server's disk is no
-                        // direct source.
-                        $rData = array_merge($rData, array('import' => true, 'file' => 's:' . $rServerID . ':' . $rFile, 'title' => $rPathInfo['filename'], 'servers' => array($rServerID), 'direct_source' => 0, 'direct_proxy' => 0, 'ffprobe_input' => 0, 'extract_metadata' => 0));
+                        $rTitle = $rPathInfo['filename'];
+                        $rData = array_merge($rData, array(
+                            'import'           => true,
+                            'file'             => 's:' . $rServerID . ':' . $rFile,
+                            'title'            => $rTitle,
+                            'servers'          => array($rServerID),
+                            'direct_source'    => 0,
+                            'direct_proxy'     => 0,
+                            'ffprobe_input'    => 0,
+                            'extract_metadata' => 0,
+                        ));
                     }
                     $rThreadData[] = $rData;
                     if (0 < $rMaxFilesPerRun && count($rThreadData) == $rMaxFilesPerRun) {

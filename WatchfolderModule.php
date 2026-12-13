@@ -65,7 +65,7 @@ class WatchfolderModule extends BaseModule {
     }
 
     public function getVersion(): string {
-        return '1.2.0';
+        return '1.4.0';
     }
 
     /**
@@ -109,6 +109,7 @@ class WatchfolderModule extends BaseModule {
      */
     public function install(): void {
         WatchService::migrateImportLogs();
+        WatchService::migrateImportSettings();
         if (!class_exists(LegacyTableMigrationEvent::class)) {
             return;
         }
@@ -124,7 +125,7 @@ class WatchfolderModule extends BaseModule {
     }
 
     public function getMigrations(): array {
-        return ['1.2.0' => static fn() => WatchService::migrateImportLogs()];
+        return ['1.2.0' => static fn() => WatchService::migrateImportLogs(), '1.4.0' => static fn() => WatchService::migrateImportSettings()];
     }
 
     /**
@@ -181,6 +182,7 @@ class WatchfolderModule extends BaseModule {
 
     public function registerCommands(CommandRegistry $registry): void {
         $registry->register(new WatchCronJob());
+        $registry->register(new RelinkCommand());
     }
 
     public function registerNavbar(NavbarRegistry $registry): void {

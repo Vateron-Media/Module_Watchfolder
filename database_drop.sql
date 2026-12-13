@@ -4,3 +4,5 @@
 -- Legacy archive only; vod_import_logs belongs to core and is never dropped.
 DROP TABLE IF EXISTS `watch_logs`;
 DROP TABLE IF EXISTS `watch_folders`;
+-- Legacy extended-build settings; current shared settings belong to core.
+DROP TABLE IF EXISTS `watch_settings`;

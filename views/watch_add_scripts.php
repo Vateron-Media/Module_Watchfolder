@@ -29,6 +29,28 @@
                 }
                 $(this).select2(opts);
             });
+
+            // Show/hide subtitle site & language pickers when Download Subtitles is toggled.
+            function toggleSubtitleDownloadOptions() {
+                if ($("#download_subtitles").is(":checked")) {
+                    $("#subtitle_download_options").slideDown(150);
+                } else {
+                    $("#subtitle_download_options").slideUp(150);
+                }
+            }
+            $("#download_subtitles").on("change", toggleSubtitleDownloadOptions);
+
+            // Sync saved per-category TMDb/IMDb language when switching category.
+            var catLangs = window.xcWatchCategoryLanguages || {};
+            $("#category_id_movie").on("change", function () {
+                var val = catLangs[String($(this).val())] || "";
+                $("#category_language_movie").val(val).trigger("change.select2");
+            });
+            $("#category_id_series").on("change", function () {
+                var val = catLangs[String($(this).val())] || "";
+                $("#category_language_series").val(val).trigger("change.select2");
+            });
+
             $("#datatable").DataTable({
                 responsive: false,
                 paging: false,
@@ -69,7 +91,7 @@
                 $("#datatable-files").DataTable().clear();
                 $("#datatable-files").DataTable().row.add(["", "Please wait..."]);
                 $("#datatable-files").DataTable().draw(true);
-                $.getJSON("./api?action=listdir&dir=" + window.currentDirectory + "&server=" + $("#server_id").val() + "&filter=video", function (data) {
+                $.getJSON("./api?action=listdir&dir=" + encodeURIComponent(window.currentDirectory) + "&server=" + encodeURIComponent($("#server_id").val()) + "&filter=video", function (data) {
                     $("#datatable").DataTable().clear();
                     $("#datatable-files").DataTable().clear();
                     if (window.currentDirectory != "/") {
@@ -88,10 +110,10 @@
                 });
             });
             $('#datatable').on('click', 'tbody > tr', function () {
-                if ($(this).find("td").eq(1).html() == "Parent Directory") {
+                if ($(this).find("td").eq(1).text() == "Parent Directory") {
                     selectParent();
                 } else {
-                    selectDirectory($(this).find("td").eq(1).html());
+                    selectDirectory($(this).find("td").eq(1).text());
                 }
             });
             $("#server_id").change(function () {
@@ -112,14 +134,11 @@
                     $("#fb_category_series").show();
                 }
             });
-            $("form").submit(function (e) {
+            $("#watch-form").submit(function (e) {
                 e.preventDefault();
-                var rButtons = $(':input[type="submit"]');
+                var rButtons = $(this).find(':input[type="submit"]');
                 rButtons.prop('disabled', true);
-                // New-UI submit: the legacy submitForm()/rCurrentPage globals are not
-                // loaded by the Bootstrap 5 shell — POST to the module's watch_folder_save
-                // action (WatchService::processWatchFolder) and follow its JSON.
-                fetch('./api?action=watch_folder_save', { method: 'POST', body: new FormData($("form")[0]), headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+                fetch('./api?action=watch_folder_save', { method: 'POST', body: new FormData(this), headers: { 'X-Requested-With': 'XMLHttpRequest' } })
                     .then(function (r) { return r.text(); })
                     .then(function (txt) {
                         var d; try { d = JSON.parse(txt); } catch (err) { d = { result: false }; }

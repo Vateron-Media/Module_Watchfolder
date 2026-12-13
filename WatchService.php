@@ -6,6 +6,8 @@ use XcVm\Core\Config\SettingsManager;
 use XcVm\Core\Database\QueryHelper;
 use XcVm\Core\Process\ProcessManager;
 use XcVm\Core\Process\ProcessRunner;
+use XcVm\Domain\Vod\SubtitleFile;
+use XcVm\Domain\Vod\VodImportOptions;
 use XcVm\Core\Util\AdminHelpers;
 
 /**
@@ -21,6 +23,44 @@ use XcVm\Core\Util\AdminHelpers;
 class WatchService {
 
     use \XcVm\Infrastructure\Database\DatabaseAware;
+
+	/** The core version alone does not distinguish builds with migration 112. */
+	public static function migrateImportSettings(): void {
+		$db = self::db();
+		if (!class_exists(VodImportOptions::class) || !class_exists(SubtitleFile::class)
+			|| !$db->query('SHOW COLUMNS FROM settings;')
+			|| array_diff([...array_values(VodImportOptions::FIELDS), 'vod_imdb_enabled', 'vod_subtitles_enabled'], array_column($db->get_rows(), 'Field'))) {
+			throw new \RuntimeException('Watchfolder 1.4.0 requires the VOD import services and core migration 112.');
+		}
+		if (!$db->query("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'watch_settings';")) {
+			throw new \RuntimeException('Cannot inspect legacy import settings');
+		}
+		if (!$db->num_rows()) {
+			return;
+		}
+		if (!$db->query('SELECT setting_key, setting_value FROM watch_settings;')) {
+			throw new \RuntimeException('Cannot read legacy import settings');
+		}
+		$legacy = [];
+		foreach ($db->get_rows() as $row) {
+			$column = VodImportOptions::FIELDS[$row['setting_key']] ?? null;
+			if ($column !== null && (string) $row['setting_value'] !== '') {
+				$legacy[$column] = $row['setting_value'];
+			}
+		}
+		// One atomic update also leaves ModuleManager's migration transaction in charge.
+		$values = VodImportOptions::normalize($legacy);
+		if ($values) {
+			$assignments = [];
+			foreach (array_keys($values) as $column) {
+				$assignments[] = "`$column` = COALESCE(NULLIF(`$column`, ''), ?)";
+			}
+			if (!$db->query('UPDATE settings SET ' . implode(', ', $assignments), ...array_values($values))) {
+				throw new \RuntimeException('Cannot migrate import settings');
+			}
+			SettingsManager::clearCache();
+		}
+	}
 
 	/**
 	 * Save the folder-scan settings. TMDb matching, parallel imports and the
@@ -40,8 +80,14 @@ class WatchService {
 
 	public static function processWatchFolder($rData) {
 		$db = self::db();
+		$rExisting = null;
 		if (isset($rData['edit'])) {
-			$rArray = AdminHelpers::overwriteData(self::getWatchFolder($rData['edit']), $rData);
+			$rExisting = self::getWatchFolder((int) $rData['edit']);
+			if (!$rExisting) {
+				return array('status' => STATUS_FAILURE);
+			}
+			unset($rData['id']);
+			$rArray = AdminHelpers::overwriteData($rExisting, $rData);
 		} else {
 			$rArray = QueryHelper::verifyPostTable('watch_folders', $rData);
 			unset($rArray['id']);
@@ -53,10 +99,14 @@ class WatchService {
 			return array('status' => STATUS_INVALID_DIR, 'data' => $rData);
 		}
 
+		$rFolderType = (string) ($rData['folder_type'] ?? $rExisting['type'] ?? 'movie');
+		if (!in_array($rFolderType, ['movie', 'series'], true)) {
+			return array('status' => STATUS_FAILURE);
+		}
 		if (isset($rData['edit'])) {
-			$db->query('SELECT COUNT(*) AS `count` FROM `watch_folders` WHERE `directory` = ? AND `server_id` = ? AND `type` = ? AND `id` <> ?;', $rPath, $rArray['server_id'], $rData['folder_type'], $rArray['id']);
+			$db->query('SELECT COUNT(*) AS `count` FROM `watch_folders` WHERE `directory` = ? AND `server_id` = ? AND `type` = ? AND `id` <> ?;', $rPath, $rArray['server_id'], $rFolderType, $rArray['id']);
 		} else {
-			$db->query('SELECT COUNT(*) AS `count` FROM `watch_folders` WHERE `directory` = ? AND `server_id` = ? AND `type` = ?;', $rPath, $rArray['server_id'], $rData['folder_type']);
+			$db->query('SELECT COUNT(*) AS `count` FROM `watch_folders` WHERE `directory` = ? AND `server_id` = ? AND `type` = ?;', $rPath, $rArray['server_id'], $rFolderType);
 		}
 
 		if (0 < $db->get_row()['count']) {
@@ -66,17 +116,39 @@ class WatchService {
 		$bouquets = is_array($rData['bouquets'] ?? null) ? $rData['bouquets'] : array();
 		$fbBouquets = is_array($rData['fb_bouquets'] ?? null) ? $rData['fb_bouquets'] : array();
 
-		$rArray['type'] = $rData['folder_type'];
+		$rArray['type'] = $rFolderType;
 		$rArray['directory'] = $rPath;
 		$rArray['bouquets'] = '[' . implode(',', array_map('intval', $bouquets)) . ']';
 		$rArray['fb_bouquets'] = '[' . implode(',', array_map('intval', $fbBouquets)) . ']';
-		$rArray['allowed_extensions'] = is_array($rData['allowed_extensions'] ?? null) && count($rData['allowed_extensions']) > 0 ? json_encode($rData['allowed_extensions']) : '[]';
-		$rArray['target_container'] = ($rData['target_container'] == 'auto' ? null : $rData['target_container']);
-		$rArray['category_id'] = intval($rData['category_id_' . $rData['folder_type']]);
-		$rArray['fb_category_id'] = intval($rData['fb_category_id_' . $rData['folder_type']]);
+		$rArray['allowed_extensions'] = is_array($rData['allowed_extensions'] ?? null) && count($rData['allowed_extensions']) > 0 ? json_encode(array_values($rData['allowed_extensions'])) : '[]';
+		$rArray['target_container'] = (($rData['target_container'] ?? 'auto') == 'auto' ? null : $rData['target_container']);
+		$rArray['category_id'] = intval($rData['category_id_' . $rFolderType] ?? 0);
+		$rArray['fb_category_id'] = intval($rData['fb_category_id_' . $rFolderType] ?? 0);
 
-		foreach (array('remove_subtitles', 'duplicate_tmdb', 'extract_metadata', 'fallback_title', 'disable_tmdb', 'ignore_no_match', 'auto_subtitles', 'auto_upgrade', 'read_native', 'movie_symlink', 'auto_encode', 'ffprobe_input', 'delete_missing', 'active') as $rKey) {
-			$rArray[$rKey] = isset($rData[$rKey]) ? 1 : 0;
+		// Folder-level TMDb/IMDb language & metadata source.
+		$rArray['language'] = VodImportOptions::normalizeLanguage((string) ($rData['language'] ?? ''));
+		$rSource = strtolower(trim((string) ($rData['metadata_source'] ?? 'tmdb')));
+		$rArray['metadata_source'] = in_array($rSource, VodImportOptions::METADATA_SOURCES, true) ? $rSource : 'tmdb';
+
+		// Per-category language overrides (preserving entries for other categories).
+		$categoryLanguage = VodImportOptions::normalizeLanguage((string) ($rData['category_language_' . $rFolderType] ?? ''));
+		$rCategoryLanguages = is_array($rExisting) ? (json_decode((string) ($rExisting['category_languages'] ?? '{}'), true) ?: array()) : array();
+		if (!is_array($rCategoryLanguages)) {
+			$rCategoryLanguages = array();
+		}
+		if ($rArray['category_id'] > 0 && $categoryLanguage !== '') {
+			$rCategoryLanguages[(string) $rArray['category_id']] = $categoryLanguage;
+		} elseif ($rArray['category_id'] > 0) {
+			unset($rCategoryLanguages[(string) $rArray['category_id']]);
+		}
+		$rArray['category_languages'] = count($rCategoryLanguages) > 0 ? json_encode($rCategoryLanguages, JSON_UNESCAPED_SLASHES) : '{}';
+
+		// Subtitle languages & providers.
+		$rArray['subtitle_languages'] = json_encode(VodImportOptions::languages((array) ($rData['subtitle_languages'] ?? [])));
+		$rArray['subtitle_providers'] = json_encode(VodImportOptions::sanitizeProviders($rData['subtitle_providers'] ?? []));
+
+		foreach (array('remove_subtitles', 'duplicate_tmdb', 'extract_metadata', 'fallback_title', 'disable_tmdb', 'ignore_no_match', 'auto_subtitles', 'download_subtitles', 'auto_upgrade', 'read_native', 'movie_symlink', 'auto_encode', 'ffprobe_input', 'delete_missing', 'active') as $rKey) {
+			$rArray[$rKey] = !empty($rData[$rKey]) ? 1 : 0;
 		}
 
 		$rPrepare = QueryHelper::prepareArray($rArray);

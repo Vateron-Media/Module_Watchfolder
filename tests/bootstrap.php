@@ -45,3 +45,5 @@ require_once dirname(__DIR__) . '/WatchCron.php';
 require_once dirname(__DIR__) . '/WatchService.php';
 require_once dirname(__DIR__) . '/WatchController.php';
 require_once dirname(__DIR__) . '/WatchfolderModule.php';
+
+require_once dirname(__DIR__) . '/RelinkCommand.php';

@@ -4,6 +4,8 @@ namespace XcVm\Module\Watchfolder;
 
 use XcVm\Core\Http\RequestManager;
 use XcVm\Core\Http\Response;
+use XcVm\Core\Reference\LocaleReference;
+use XcVm\Domain\Vod\VodImportOptions;
 use XcVm\Core\Localization\Translator;
 use XcVm\Core\Util\AdminHelpers;
 use XcVm\Core\Util\LayoutRenderer;
@@ -58,7 +60,7 @@ class WatchController {
     }
 
     public function add() {
-        global $rMobile, $rSettings, $rPermissions, $rTMDBLanguages;
+        global $rMobile, $rSettings, $rPermissions;
         // No global $language on the web path: a null one fatals mid-page.
         $language = Translator::class;
 
@@ -69,6 +71,11 @@ class WatchController {
             }
         }
 
+        $rSelectableLanguages = LocaleReference::tmdbLanguages();
+        unset($rSelectableLanguages['']);
+        asort($rSelectableLanguages, SORT_NATURAL | SORT_FLAG_CASE);
+        $rMetadataSources = VodImportOptions::METADATA_SOURCES;
+        $rSubtitleProviders = VodImportOptions::PROVIDERS;
         $rBouquets = BouquetService::getAllSimple();
         $_TITLE = isset($rFolder) ? 'Edit Folder' : 'Add Folder';
 

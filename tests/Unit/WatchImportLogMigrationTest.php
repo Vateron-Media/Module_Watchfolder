@@ -66,6 +66,7 @@ final class WatchImportLogMigrationTest extends TestCase {
 
     public function testFreshInstallDoesNotCreateALegacyLogAndUninstallKeepsTheCoreLog(): void {
         $this->db->exec((string) file_get_contents(dirname(__DIR__, 2) . '/database.sql'));
+        $this->db->exec(InstallSchema::table('settings'));
         (new WatchfolderModule())->install();
         $this->assertSame(0, (int) $this->db->pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'watch_logs'")->fetchColumn());
         VodImportLog::record(new VodImportResultEvent(1, 1, '/media/movie.mkv', VodImportResultEvent::STATUS_IMPORTED, 42));

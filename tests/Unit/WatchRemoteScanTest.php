@@ -70,6 +70,10 @@ final class WatchRemoteScanTest extends TestCase {
         $this->assertSame(array('files' => array('/mnt/films/a.mkv' => null), 'subtitles' => array()), self::call('remoteListing', 2, self::folder(), array('mkv')));
         $rAnswers = array('{"result":false}');
         $this->assertNull(self::call('remoteListing', 2, self::folder(), array('mkv')));
+        foreach (['{"error":"offline"}', '["/other/a.mkv"]', '[null]'] as $invalid) {
+            $rAnswers = [$invalid];
+            $this->assertNull(self::call('remoteListing', 2, self::folder(), ['mkv']));
+        }
         $rAnswers = array('{"/mnt/films/a.mkv":1700000000}', '["/mnt/films/a.srt"]');
         $this->assertSame(array('/mnt/films/a.srt'), self::call('remoteListing', 2, self::folder(array('auto_subtitles' => 1)), array('mkv'))['subtitles']);
     }
@@ -144,6 +148,90 @@ final class WatchRemoteScanTest extends TestCase {
             $rDb->query('SELECT `server_id` FROM `streams_servers` WHERE `stream_id` = ?;', $rResults[0]->streamId);
             $this->assertSame('2', (string) $rDb->get_col(), 'and runs there');
         } finally {
+            EventDispatcher::unlisten(VodImportResultEvent::class);
+            SettingsManager::set($rSettings);
+            DatabaseFactory::reset();
+            $GLOBALS['db'] = $rGlobalDb;
+            @unlink(WATCH_TMP_PATH . 'lock_1399');
+            @unlink(WATCH_TMP_PATH . 'series_1399');
+        }
+    }
+
+    public function testLocalEpisodeOverrideGoesThroughTheImporter(): void {
+        TmdbApiService::requireLibrary();
+        $rDb = new TestDb();
+        $rDb->exec('CREATE TABLE streams (id INTEGER PRIMARY KEY AUTO_INCREMENT, `type` int NULL, `stream_source` mediumtext NULL, `target_container` varchar(255) NULL, `read_native` tinyint NULL, `movie_symlink` tinyint NULL, `remove_subtitles` tinyint NULL, `transcode_profile_id` int NULL, `direct_source` tinyint NULL, `direct_proxy` tinyint NULL, `order` int NULL, `stream_display_name` mediumtext NULL, `movie_properties` mediumtext NULL, `movie_subtitles` mediumtext NULL, `series_no` int NULL, `added` int NULL, `tmdb_language` varchar(255) NULL);');
+        $rDb->exec('CREATE TABLE streams_servers (stream_id INTEGER, server_id INTEGER, parent_id INTEGER);');
+        $rDb->exec('CREATE TABLE streams_episodes (season_num INTEGER, series_id INTEGER, stream_id INTEGER, episode_num INTEGER);');
+        $rDb->exec('CREATE TABLE streams_series (id INTEGER PRIMARY KEY AUTO_INCREMENT, tmdb_id INTEGER, title TEXT, seasons TEXT);');
+        $rDb->exec("INSERT INTO streams_series (id, tmdb_id, title, seasons) VALUES (5, 1399, 'Les Psys', '[]');");
+        $rDb->exec(InstallSchema::table('vod_import_logs'));
+        VodImportLog::setDb($rDb);
+        $rDb->exec(InstallSchema::table('watch_categories')); // core's genre map, read when a payload does not pin it
+        DatabaseFactory::set($rDb);
+        VodItemImporter::setDb($rDb);
+        $rGlobalDb = $GLOBALS['db'] ?? null;
+        $GLOBALS['db'] = $rDb;
+        $rSettings = SettingsManager::getAll();
+        SettingsManager::set(array('tmdb_api_key' => '', 'tmdb_language' => '', 'parse_type' => 'guessit', 'fallback_parser' => 0, 'percentage_match' => 80, 'download_images' => 0, 'vod_title_overrides' => 'Unknown = Les Psys'));
+        $rResults = array();
+        EventDispatcher::listen(VodImportResultEvent::class, static function (VodImportResultEvent $rEvent) use (&$rResults): void {
+            $rResults[] = $rEvent;
+        });
+        $rTmdb = new FakeTmdbClient(array(
+            'searchTVShow' => fn() => array(new TVShow(array('id' => 1399, 'name' => 'Les Psys', 'first_air_date' => '2026-01-01'))),
+            'getTVShow' => fn() => new TVShow(array('id' => 1399, 'name' => 'Les Psys', 'seasons' => array(array('poster_path' => '/s1.jpg')), 'genres' => array(), 'credits' => array('cast' => array(), 'crew' => array()), 'episode_run_time' => array(45))),
+            'getSeason' => fn() => new Season(array('episodes' => array(array('episode_number' => 2, 'name' => 'Épisode 2', 'id' => 222, 'air_date' => '2026-01-08', 'overview' => '', 'vote_average' => 7.1, 'still_path' => null)))),
+        ));
+
+        $rFile = $this->rDir . 'Unknown.S01E02.mkv';
+        file_put_contents($rFile, 'movie');
+        $zip = new ZipArchive();
+        $this->assertTrue($zip->open($this->rDir . 'show.zip', ZipArchive::CREATE));
+        $text = "1\n00:00:01,000 --> 00:00:03,000\nВторая серия\n";
+        $zip->addFromString('Show.S01E01.ru.srt', str_replace('Вторая', 'Первая', $text));
+        $zip->addFromString('Show.S01E02.en.srt', str_replace('Вторая серия', 'Second episode', $text));
+        $zip->addFromString('Show.S01E02.ru.srt', mb_convert_encoding($text, 'Windows-1251', 'UTF-8'));
+        $zip->close();
+        $requests = [];
+        SettingsManager::set(['vod_subdl_api_key' => 'fixture-key', 'vod_subtitle_languages' => '["ru"]',
+            'vod_subtitle_providers' => '["subdl"]'] + SettingsManager::getAll());
+        \XcVm\Domain\Vod\VodProviderHttp::useHttpTransport(function ($method, $url) use (&$requests) {
+            $requests[] = $url;
+            return ['status' => 200, 'body' => str_contains($url, 'api.subdl.com')
+                ? '{"status":true,"subtitles":[{"url":"/show.zip"}]}'
+                : file_get_contents($this->rDir . 'show.zip')];
+        });
+        $rItems = WatchCron::importItems(self::folder(array('type' => 'series', 'directory' => $this->rDir, 'download_subtitles' => 1, 'ffprobe_input' => 0, 'extract_metadata' => 0)), 1, array($rFile), array($rFile => 1700000000), array(), array(), array(), SettingsManager::getAll(), 0, 1700001000);
+        $this->assertArrayNotHasKey('import', $rItems[0]);
+        try {
+            ob_start();
+            try {
+                VodItemImporter::run($rItems[0], 60, $rTmdb);
+            } finally {
+                $rOutput = ob_get_clean();
+            }
+
+            $this->assertStringNotContainsString('fixture-key', json_encode($rItems));
+            $this->assertCount(2, $requests);
+            $this->assertStringContainsString('episode_number=2', $requests[0]);
+            $this->assertStringContainsString('tmdb_id=1399', $requests[0]);
+            $saved = json_decode($rDb->pdo->query('SELECT movie_subtitles FROM streams')->fetchColumn(), true);
+            $this->assertSame([$this->rDir . 'Unknown.S01E02.ru.srt'], $saved['files']);
+            $this->assertSame($text, file_get_contents($saved['files'][0]));
+            $this->assertCount(1, $rResults, $rOutput);
+            $this->assertSame(VodImportResultEvent::STATUS_IMPORTED, $rResults[0]->status, $rOutput);
+            $rDb->query('SELECT `server_id`, `filename`, `status`, `stream_id` FROM `vod_import_logs`;');
+            $this->assertSame(array(1, $rFile, VodImportResultEvent::STATUS_IMPORTED, $rResults[0]->streamId), array_values($rDb->get_row()), 'core records the watched episode without a module log listener');
+            $rDb->query('SELECT `stream_display_name`, `series_no`, `stream_source`, `direct_source`, `direct_proxy` FROM `streams` WHERE `id` = ?;', $rResults[0]->streamId);
+            $rRow = $rDb->get_row();
+            $this->assertSame('Les Psys - S01E02 - Épisode 2', $rRow['stream_display_name']);
+            $this->assertSame(array('s:1:' . $rFile), json_decode($rRow['stream_source'], true), 'the stream points at the file on its server');
+            $this->assertSame(array(5, 0, 0), array((int) $rRow['series_no'], (int) $rRow['direct_source'], (int) $rRow['direct_proxy']), 'a file on a server\'s disk, not a direct source');
+            $rDb->query('SELECT `server_id` FROM `streams_servers` WHERE `stream_id` = ?;', $rResults[0]->streamId);
+            $this->assertSame('1', (string) $rDb->get_col(), 'and runs there');
+        } finally {
+            \XcVm\Domain\Vod\VodProviderHttp::useHttpTransport(null);
             EventDispatcher::unlisten(VodImportResultEvent::class);
             SettingsManager::set($rSettings);
             DatabaseFactory::reset();

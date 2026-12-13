@@ -25,6 +25,11 @@ CREATE TABLE IF NOT EXISTS `watch_folders` (
   `fb_category_id` int(8) DEFAULT '0',
   `allowed_extensions` varchar(4096) COLLATE utf8_unicode_ci DEFAULT '[]',
   `language` varchar(32) COLLATE utf8_unicode_ci DEFAULT NULL,
+  `metadata_source` varchar(32) COLLATE utf8_unicode_ci DEFAULT 'tmdb',
+  `category_languages` text COLLATE utf8_unicode_ci DEFAULT NULL,
+  `download_subtitles` tinyint(1) DEFAULT '0',
+  `subtitle_languages` text COLLATE utf8_unicode_ci DEFAULT NULL,
+  `subtitle_providers` text COLLATE utf8_unicode_ci DEFAULT NULL,
   `read_native` tinyint(4) DEFAULT '0',
   `movie_symlink` tinyint(4) DEFAULT '0',
   `auto_encode` tinyint(4) DEFAULT '1',
@@ -57,4 +62,3 @@ CREATE TABLE IF NOT EXISTS `watch_refresh` (
   `dateadded` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci;
-

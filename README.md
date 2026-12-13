@@ -54,3 +54,19 @@ A load balancer in XC_VM's cluster API (mode 1 or 2) cannot scan its own folders
 - Be cautious when enabling `auto_upgrade` and `auto_encode`; they may modify existing streams or enqueue heavy encoding jobs.
 
 For details, inspect the module source files in this folder: `WatchCron.php`, `WatchCronJob.php`, `WatchService.php`, and `WatchController.php`; per-file import lives in core (`Domain/Vod/VodItemImporter.php`).
+
+## Shared VOD services (1.4.0)
+
+Update the panel first, including migration `112_vod_import_enrichment.sql`. Watchfolder checks for the core VOD services and settings columns. Before rolling back core, back up the shared settings and revert the module first.
+
+Configure API credentials and title rules under **Settings → VOD Import**. The global IMDb switch is off by default and overrides folder search modes. On upgrade, legacy `watch_settings` credentials and rules fill empty core fields. Configured values are preserved. The old table remains until uninstall.
+
+A category language overrides the folder language, which overrides the panel default. **Auto-Add Subtitles** attaches existing files. Folder downloads require **Download Subtitles** and a regular local video. Enabling downloads also enables attachment. Leave providers and languages empty to use the panel defaults. MAIN can attach subtitles listed by another node.
+
+## Relink renamed files
+
+Run `php console.php watch:relink <folder_id>` on MAIN to preview changes. Add `--apply` to update a single-source movie or episode with exactly one unused match. The command skips ambiguous matches and rclone folders. It follows a renamed subtitle only when the old path is missing and a file with the same suffix exists beside the new video on the same server. It preserves custom selections, labels and character sets.
+
+Applying a match resets server state, queues encoding if configured and records an Upgraded result in VOD Import Logs. Run `php console.php cron:cache` afterwards. If **Delete Missing** is enabled, preview and apply renames before the next scan.
+
+For diagnostics, `WATCH_DEBUG=1 php console.php cron:watch <folder_id>` runs imports sequentially and shows their output and exit codes. Run `php ../XC_VM/tests/phpunit.phar -c tests/phpunit.xml` with the sibling panel's test MariaDB to test the module.
