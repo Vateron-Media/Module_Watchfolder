@@ -1,4 +1,4 @@
-# Module_Watch Release Preparation Checklist
+# Module_Watchfolder Release Preparation Checklist
 
 Step-by-step guide for preparing and publishing a release of the `watchfolder` module.
 
@@ -89,7 +89,7 @@ Verify the archive contains **no** `.git/`, `.github/`, `Makefile`, `README.md`,
 `LICENSE`, `RELEASE.md` — the Makefile excludes them.
 
 **Live test in a panel** (recommended for schema or import-flow changes): copy the
-tree into a dev panel as `src/Modules/watch_2541a/` (`{name}_{hash5}`, hash5 =
+tree into a dev panel as `src/Modules/watchfolder_2541a/` (`{name}_{hash5}`, hash5 =
 first 5 chars of `hash_id`), run `php console.php status`, open the Watch pages,
 and run a scan against a test folder.
 
@@ -134,7 +134,7 @@ GitHub Actions (`release.yml`) will then:
 - upload/overwrite both assets (`--clobber`).
 
 > ✅ Wait for the Actions run to finish, then check
-> [Releases](https://github.com/Vateron-Media/Module_Watch/releases).
+> [Releases](https://github.com/Vateron-Media/Module_Watchfolder/releases).
 
 ---
 

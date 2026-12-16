@@ -9,7 +9,7 @@ The `watchfolder` module scans configured folders (local paths or remote locatio
 ## Key features
 
 - Periodic scanning via CLI cron command `cron:watch`.
-- Per-file processing (TMDb match and insert) performed by core's `vod_import_item` command; core records each outcome in VOD Import Logs (`vod_import_logs`, requires core >= 2.7.4).
+- Per-file processing (TMDb match and insert) performed by core's `vod_import_item` command; core records each outcome in VOD Import Logs (`vod_import_logs`).
 - TMDb matching and metadata import (posters, backdrop, cast, genres, runtime, trailers).
 - Support for local directories and `rclone` remote folders.
 - Automatic addition to bouquets and categories based on genres (core's genre mapping, Settings → VOD Import).
@@ -57,7 +57,7 @@ For details, inspect the module source files in this folder: `WatchCron.php`, `W
 
 ## Shared VOD services (1.4.0)
 
-Update the panel first, including migration `112_vod_import_enrichment.sql`. Watchfolder checks for the core VOD services and settings columns. Before rolling back core, back up the shared settings and revert the module first.
+Pause folder scans and any Plex sync jobs. Update XC_VM to 2.8.0 or later and run its database migrations, including `112_vod_import_enrichment.sql`. Update Watchfolder, then Plex (1.1.5 or later) if installed, before resuming the jobs. Watchfolder checks for the core VOD services and settings columns. Before rolling back core, back up the shared settings and revert the modules first.
 
 Configure API credentials and title rules under **Settings → VOD Import**. The global IMDb switch is off by default and overrides folder search modes. On upgrade, legacy `watch_settings` credentials and rules fill empty core fields. Configured values are preserved. The old table remains until uninstall.
 

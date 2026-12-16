@@ -3,7 +3,7 @@
     "hash_id": "2541abe329f151202d7a3c4ecfb17db4",
     "description": "Automatic folder watcher: scans local or rclone directories for new movies and TV episodes and hands each file to core's vod_import_item (TMDb match, import, bouquets, auto-upgrade, encoding); import results are recorded by core in VOD Import Logs.",
     "version": "1.4.0",
-    "requires_core": ">=2.7.4",
+    "requires_core": ">=2.8.0",
     "environment": "any",
     "dependencies": [],
     "optional_dependencies": [],
